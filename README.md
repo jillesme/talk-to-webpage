@@ -53,10 +53,10 @@ The browser assistant defaults to the public Workers AI model `@cf/moonshotai/ki
 cp .env.example .env
 ```
 
-For example, accounts with access to DeepSeek V4 Flash can use:
+For example, you can use the public Workers AI GLM-5.2 model:
 
 ```dotenv
-BROWSER_ASSISTANT_MODEL=cloudflare/@cf/deepseek-ai/deepseek-v4-flash-0731
+BROWSER_ASSISTANT_MODEL=cloudflare/@cf/zai-org/glm-5.2
 ```
 
 The `cloudflare/` prefix selects Flue’s Cloudflare provider; the remainder is the Workers AI model ID.
