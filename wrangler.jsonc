@@ -1,0 +1,29 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "talk-to-webpage",
+	"compatibility_date": "2026-06-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"ai": { "binding": "AI" },
+	"browser": { "binding": "BROWSER", "remote": true },
+	"durable_objects": {
+		"bindings": [
+			{ "name": "WebsiteVoiceAgent", "class_name": "WebsiteVoiceAgent" },
+			{ "name": "BrowserSession", "class_name": "BrowserSession" }
+		]
+	},
+	"assets": {
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/api/*", "/agents/*"]
+	},
+	// Workers Traces shows each agent response as a trace with agent-level
+	// spans: https://flueframework.com/docs/guide/observability/#cloudflare
+	"observability": { "traces": { "enabled": true } },
+	// Every agent generates a Durable Object class named after its identity
+	// (BrowserAssistant -> FlueBrowserAssistantAgent), and Cloudflare requires
+	// a migration entry for each one. Append a new tag when you add an agent:
+	// https://flueframework.com/docs/guide/cloudflare-target/#managing-migrations
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["FlueBrowserAssistantAgent"] },
+		{ "tag": "v2", "new_sqlite_classes": ["WebsiteVoiceAgent", "BrowserSession"] }
+	]
+}

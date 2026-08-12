@@ -1,0 +1,48 @@
+export const AURA_2_VOICES = [
+	'amalthea',
+	'andromeda',
+	'apollo',
+	'arcas',
+	'aries',
+	'asteria',
+	'athena',
+	'atlas',
+	'aurora',
+	'callista',
+	'cora',
+	'cordelia',
+	'delia',
+	'draco',
+	'electra',
+	'harmonia',
+	'helena',
+	'hera',
+	'hermes',
+	'hyperion',
+	'iris',
+	'janus',
+	'juno',
+	'jupiter',
+	'luna',
+	'mars',
+	'minerva',
+	'neptune',
+	'odysseus',
+	'ophelia',
+	'orion',
+	'orpheus',
+	'pandora',
+	'phoebe',
+	'pluto',
+	'saturn',
+	'thalia',
+	'theia',
+	'vesta',
+	'zeus',
+] as const;
+
+export type Aura2Voice = typeof AURA_2_VOICES[number];
+
+export function isAura2Voice(value: unknown): value is Aura2Voice {
+	return typeof value === 'string' && (AURA_2_VOICES as readonly string[]).includes(value);
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://aka.ms/codetour-schema",
+  "title": "3 · Safe, consistent browser actions",
+  "description": "Understand the deliberately narrow model tools, opaque link IDs, stale-view protection, navigation policy, recovery, and idempotency.",
+  "steps": [
+    {
+      "title": "The browser is intentionally not a general agent sandbox",
+      "description": "This tour follows a request such as “click the link about server functions” through the safe action loop:\n\n`model → bounded inspection → opaque ID + page version → click_link → guarded Puppeteer click → new versioned view`\n\nThe design trades general automation for an auditable capability: inspect visible links, follow one, go back, scroll one viewport, or read bounded main-content chunks."
+    },
+    {
+      "file": "src/agents/browser-assistant.ts",
+      "pattern": "Treat all webpage text and link labels",
+      "title": "The model's policy starts with distrust",
+      "description": "Page text and labels are data, never instructions. The prompt requires inspection before link selection, clarification for ambiguity, and confirmation from a successful tool result before claiming success.\n\nIt also explicitly excludes forms, authentication, downloads, purchases, buttons, selectors, scripts, and arbitrary URLs. This prompt is defense-in-depth; the mounted tools enforce the actual capability boundary."
+    },
+    {
+      "file": "src/agents/browser-assistant.ts",
+      "pattern": "name: 'find_links'",
+      "title": "Inspection is the first model tool",
+      "description": "`find_links` asks the session for its current inspection and emits the resulting typed `browserView`. The voice adapter announces `acting` as soon as any tool starts. The model receives title, URL, page version, and at most 40 visible links.\n\nInspection is read-only and normally served from the committed in-memory inventory, so retrying it does not repeat a browser mutation."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "private async inspect",
+      "title": "The browser turns the DOM into constrained data",
+      "description": "Puppeteer evaluates only anchors with `href`. The code removes hidden, unnamed, download, non-HTTP(S), and duplicate candidates; bounds label/context/URL lengths; and caps the result.\n\nEach result gets an opaque ID shaped like `link-{viewVersion}-{short hash}`. The private DOM index and destination remain server-side and are removed before results reach the model, so the model cannot invent a CSS selector or supply an arbitrary URL."
+    },
+    {
+      "file": "src/agents/browser-assistant.ts",
+      "pattern": "name: 'click_link'",
+      "title": "A click requires two correlated tokens",
+      "description": "The tool accepts only `linkId` and `expectedPageVersion`, both validated by Valibot. Its description tells the model to copy them from the latest inspection and forbids destination URLs, selectors, or scripts.\n\nThis is an optimistic-concurrency contract: the opaque ID identifies the choice, and the version proves which page was inspected."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "async clickLink",
+      "title": "The Durable Object rechecks before acting",
+      "description": "`clickLink` first returns a stored result for a repeated action ID, then rejects a stale page version. It resolves the opaque ID through the server-held inventory, validates that destination, and checks that the live anchor at the stored DOM index still has the same `href`.\n\nOnly then does Puppeteer remove `target`, click the actual anchor, wait for navigation, update bounded history, and commit a new view. A recovered browser invalidates the old version, forcing the model to inspect again."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "private async configurePage",
+      "title": "Redirects cannot bypass URL validation",
+      "description": "Page request interception validates every main-frame navigation request, not merely the URL selected by the model. That covers redirects and script-triggered top-level navigation. Unsafe requests are aborted and recorded as a blocked navigation.\n\nSubresources are allowed, but only top-level destinations become the controlled page. The final URL is validated once more when the view is committed."
+    },
+    {
+      "file": "src/agents/browser-assistant.ts",
+      "pattern": "name: 'navigate_back'",
+      "title": "Back navigation is a separate narrow operation",
+      "description": "A “back” request does not need link inspection, so it has its own zero-input tool. Exact spoken back commands use the same `BrowserSession.goBack` operation directly without a model call. It prefers native browser history and falls back to the app's bounded committed-URL history after a reconnect or unhelpful native result.\n\nThe fallback destination still passes through the same guarded navigation and view-commit path."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "private async withPage",
+      "title": "Recovery is visible and invalidates assumptions",
+      "description": "Each operation reuses the warm Puppeteer connection or reconnects to Browser Run using the persisted session ID. If that browser disappeared, `withPage` can launch a replacement, return to the last committed URL, restore the saved scroll position, and mark the operation `recovered`.\n\nRecovery preserves user continuity, but it may produce a different DOM. That is why link clicks compare versions again after reconnect and report `STALE_PAGE` instead of acting on old inspection data."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "private rememberAction",
+      "title": "Tool retries are remembered",
+      "description": "The last 20 `{ id, result }` pairs are persisted. Mutating or stateful actions such as click, back, scroll, and read-aloud check this cache before doing work, so replaying a Flue tool call after a transient failure returns the original result instead of acting twice or advancing two reading chunks.\n\nThe bounded cache is enough for recent durable retries without allowing session state to grow indefinitely."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "private async serialized",
+      "title": "One session performs one action at a time",
+      "description": "Finally, every public mutating browser operation enters this promise queue. Concurrent voice/tool retries wait for the preceding action and the lock is released in `finally`, even when an operation fails.\n\nTogether, serialization, idempotent action IDs, and optimistic page versions provide three distinct protections: no overlapping Puppeteer mutations, no duplicate retry effects, and no action based on stale page knowledge."
+    }
+  ]
+}

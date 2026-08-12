@@ -1,0 +1,67 @@
+{
+  "$schema": "https://aka.ms/codetour-schema",
+  "title": "1 · From URL to remote viewport",
+  "description": "Follow a website URL from the React form through validation and Browser Run to the versioned screenshot in the UI.",
+  "isPrimary": true,
+  "nextTour": "2 · From microphone to model and back",
+  "steps": [
+    {
+      "title": "The boundary of this tour",
+      "description": "This tour follows the non-voice bootstrap path:\n\n`URL form → session API → BrowserSession Durable Object → Browser Run → stored screenshot → React viewport`\n\nThe important architectural choice is that the UI never owns a Puppeteer connection. It receives a random session capability and renders snapshots produced by a stateful Durable Object."
+    },
+    {
+      "file": "src/client/App.tsx",
+      "pattern": "async function openWebsite",
+      "title": "The client asks for a browser session",
+      "description": "Submitting the form posts only the URL to `/api/sessions`. A successful response becomes the client-side `session`; it contains the opaque session ID plus view metadata, not browser credentials or page HTML.\n\n`pendingUrl`, `launching`, and `viewReady` let the UI show useful progress before the first screenshot finishes loading."
+    },
+    {
+      "file": "src/app.ts",
+      "pattern": "app\\.post\\('/api/sessions'",
+      "title": "The API creates a capability-shaped ID",
+      "description": "The route bounds and validates the JSON shape, creates a random UUID, and resolves `BrowserSession.getByName(id)`. That name deterministically addresses one Durable Object instance.\n\nThe returned ID is therefore both the correlation key used throughout the app and the capability for this isolated browser session. If setup fails, the route closes the partial session before mapping the error to a safe response."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "async createAndNavigate",
+      "title": "The Durable Object owns browser state",
+      "description": "`createAndNavigate` initializes the persisted state, including a ten-minute expiry, action history, and `viewVersion`. It then opens the page and commits the first view.\n\nAll of this runs through `serialized`, so setup cannot race another operation on the same session. The Durable Object—not React and not the model—is the source of truth for URL, title, history, screenshot, and expiry."
+    },
+    {
+      "file": "src/browser/url-policy.ts",
+      "pattern": "export async function validateSafeUrl",
+      "title": "Destinations cross an SSRF boundary",
+      "description": "Before Browser Run follows a top-level destination, `validateSafeUrl` normalizes it and allows only HTTP(S), standard ports, no embedded credentials, and no local/internal hostnames. Hostnames are resolved through DNS-over-HTTPS, and every A/AAAA answer must be public unicast.\n\nThis is stronger than checking the input string alone: a public-looking hostname that resolves to a private or reserved address is rejected. It constrains top-level navigation; it is not a complete sandbox for every subresource a page may request."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "private async withPage",
+      "title": "Browser Run is attached only for an operation",
+      "description": "`withPage` reconnects to the saved Browser Run session when possible, otherwise launches one and remembers its session ID. It keeps one configured page and Puppeteer connection while the Durable Object remains warm, performs the requested operation, and extends the TTL.\n\nIf that connection is dropped, a later operation reconnects to the remote session. If the remote browser itself disappeared, normal operations can recover by launching a replacement, navigating to the last committed URL, and restoring the saved scroll position."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "private async commitView",
+      "title": "A view is a versioned snapshot",
+      "description": "After navigation, `commitView` revalidates the browser's actual URL, captures a viewport-sized WebP, updates title and URL, and increments `viewVersion`. The screenshot bytes live in Durable Object storage under a fixed key.\n\nThe monotonically increasing version is the coherence token: metadata tells the client which snapshot is current and later prevents the model from clicking against an older inspection."
+    },
+    {
+      "file": "src/app.ts",
+      "pattern": "app\\.get\\('/api/sessions/:id/screenshot'",
+      "title": "The screenshot has a narrow read endpoint",
+      "description": "The client fetches image bytes through this API rather than accessing Browser Run directly. `private, no-store` avoids retaining a potentially sensitive page image, while `nosniff` fixes its interpretation as WebP. Session lookup again uses the same opaque ID."
+    },
+    {
+      "file": "src/client/App.tsx",
+      "pattern": "key=\\{session\\.viewVersion\\}",
+      "title": "React renders the committed version",
+      "description": "The image URL includes `viewVersion`, and the React `key` uses it too. Every committed browser action therefore forces a fresh screenshot request instead of showing a cached old page.\n\nThe UI is deliberately a remote viewport, not an interactive iframe: user actions must travel through the constrained voice/model/browser path covered by the next tours."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "async close\\(\\)",
+      "title": "Sessions end explicitly or by alarm",
+      "description": "Closing reconnects if necessary, terminates the remote browser, marks persisted state closed, removes the screenshot, and deletes the alarm. `alarm()` calls the same path when the sliding ten-minute expiry is reached.\n\nThis symmetry matters operationally: the UI's **Close session** is fast cleanup, while the alarm is the safety net for abandoned tabs."
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://aka.ms/codetour-schema",
+  "title": "2 · From microphone to model and back",
+  "description": "Trace one spoken turn through Cloudflare Voice, the Flue model agent, browser progress events, transcript updates, and TTS.",
+  "nextTour": "3 · Safe, consistent browser actions",
+  "steps": [
+    {
+      "title": "One spoken turn, end to end",
+      "description": "This tour follows:\n\n`microphone → Voice Agent WebSocket → Flux STT → WebsiteVoiceAgent.onTurn → Flue BrowserAssistant/model → tools → onTurn result → Aura TTS`\n\nIn parallel, custom messages carry browser state and intermediate assistant steps back to React. Keeping audio transport in the Voice Agent and reasoning/tool use in the Flue agent is the central separation to notice."
+    },
+    {
+      "file": "src/client/App.tsx",
+      "pattern": "const voice = useVoiceAgent",
+      "title": "React establishes the voice channel",
+      "description": "`useVoiceAgent` connects to `WebsiteVoiceAgent` only when a browser session exists. Its `name` is exactly the browser session ID, binding this call to that session's capability.\n\nThe hook owns microphone/audio transport, connection status, transcript, mute, barge-in, and custom messages. After roughly one second of local silence, speech is submitted as a turn."
+    },
+    {
+      "file": "src/app.ts",
+      "pattern": "app\\.all\\('/agents/\\*'",
+      "title": "Agent traffic enters through one router",
+      "description": "Cloudflare Voice's client connection arrives under `/agents/*`. `routeAgentRequest` hands it to the Agents SDK, which resolves the exported `WebsiteVoiceAgent` Durable Object by class and name.\n\nThis is why the ordinary Hono API does not contain microphone or WebSocket handling code."
+    },
+    {
+      "file": "src/voice/website-voice-agent.ts",
+      "pattern": "transcriber = new WorkersAIFluxSTT",
+      "title": "The Voice Agent defines both audio codecs-as-services",
+      "description": "Flux converts streaming microphone audio to text; the keyterms bias recognition toward domain phrases such as “TanStack.” `eotTimeoutMs` helps decide when the speaker's turn has ended. Aura 2 converts the string or text stream returned by `onTurn` back into audio.\n\n`withVoice(Agent, ...)` supplies the call lifecycle around these components. A validated custom message can replace the Aura speaker selected in the React UI."
+    },
+    {
+      "file": "src/voice/website-voice-agent.ts",
+      "pattern": "async beforeCallStart",
+      "title": "A call must reference a live browser",
+      "description": "Before accepting microphone audio, the agent looks up `BrowserSession` using its own name. A missing, closed, or expired session rejects call startup.\n\nEvery browser operation also asserts that the session remains open, so an expired capability cannot continue spending browser or model requests."
+    },
+    {
+      "file": "src/voice/website-voice-agent.ts",
+      "pattern": "async onTurn",
+      "title": "STT text reaches the application here",
+      "description": "`onTurn(transcript, context)` is the bridge from voice infrastructure into application logic. `transcript` is the completed STT result; `context.signal` supports cancellation/barge-in; and `context.connection` can send structured progress alongside audio.\n\nErrors are intentionally converted to short spoken responses, while cancellation is rethrown so the voice runtime can stop obsolete work cleanly."
+    },
+    {
+      "file": "src/voice/website-voice-agent.ts",
+      "pattern": "const receipt = await assistant\\.dispatch",
+      "title": "The transcript is dispatched durably",
+      "description": "`init(BrowserAssistant, { id: this.name })` addresses one Flue agent with the same session ID, then `dispatch(...)` submits JSON containing the user's words and a bounded current-page inspection. Dispatch returns a receipt rather than waiting for reasoning and tools to finish.\n\nThis durable dispatch/read split is why the adapter can subscribe to model and tool events while the turn executes. Exact back, scroll, and read commands take deterministic fast paths and skip the model."
+    },
+    {
+      "file": "src/agents/browser-assistant.ts",
+      "pattern": "useModel\\(",
+      "title": "This is the model and tool boundary",
+      "description": "The Flue agent defaults to public Workers AI Kimi K2.6, with an optional `BROWSER_ASSISTANT_MODEL` environment override. Its five `useTool` registrations—find links, click, back, scroll, and read—are the model's entire browser API; the prompt returned at the end supplies behavioral and safety instructions.\n\nThe model receives the transcribed request, bounded page inspection, and tool results. It does **not** receive Puppeteer, arbitrary JavaScript execution, an interactive DOM, or the browser binding."
+    },
+    {
+      "file": "src/voice/website-voice-agent.ts",
+      "pattern": "const reply = await assistant\\.read",
+      "title": "Progress streams beside the final reply",
+      "description": "`read(receipt, { onEvent })` follows only the response message for this submission. Text deltas are accumulated; a tool call publishes the preceding text as a distinct `assistantSteps` beat. Typed `browserView` data parts are forwarded immediately.\n\nThese are JSON custom messages for UI responsiveness. They are separate from the final return value that Voice turns into speech. The fallback after `read` also sends the latest view in case an event was missed."
+    },
+    {
+      "file": "src/voice/website-voice-agent.ts",
+      "pattern": "return new ReadableStream<string>",
+      "title": "Returning a string closes the audio round trip",
+      "description": "The returned `ReadableStream` forwards model text deltas to the Voice runtime as they arrive. Read-aloud tool data can inject exact extracted page text into the same stream without asking the model to repeat or rewrite it. Aura synthesizes that stream while progress events update the UI.\n\nBarge-in can abort the in-flight read through `context.signal`; normal failures instead enqueue a concise recoverable message for TTS."
+    },
+    {
+      "file": "src/client/App.tsx",
+      "pattern": "const message = voice\\.lastCustomMessage",
+      "title": "React merges control-plane events into the UI",
+      "description": "The custom-message effect has two lanes: `assistantSteps` updates segmented transcript bubbles, while `browserView` updates title, URL, status, version, and expiry. An `acting` view drives the browser-working overlay; a newer version causes the screenshot to reload.\n\nThe Voice hook's own `transcript` remains the authoritative user/assistant conversation. Custom steps only improve how multi-tool assistant turns are presented."
+    }
+  ]
+}

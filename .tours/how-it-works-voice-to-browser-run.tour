@@ -1,0 +1,57 @@
+{
+  "$schema": "https://aka.ms/codetour-schema",
+  "title": "How it works · Voice input to Browser Run navigation",
+  "description": "Follow URL entry and the Start button through Cloudflare Durable Objects, Voice, Workers AI, Browser Run, guarded page actions, speech, and screenshot updates.",
+  "steps": [
+    {
+      "file": "wrangler.jsonc",
+      "pattern": "\"browser\":",
+      "description": "### The Cloudflare runtime map\n\nThis configuration is the architecture in miniature. `AI` backs Flux speech-to-text, Aura text-to-speech, and the model; `BROWSER` is a remote Browser Run binding; and `WebsiteVoiceAgent` plus `BrowserSession` are named Durable Object bindings. Requests under `/api/*` and `/agents/*` run through the Worker before the React SPA.\n\nThe Durable Object migrations make both stateful classes—and Flue's generated model-agent class—deployable. [Worker exports](./src/cloudflare.ts) expose those classes to Cloudflare."
+    },
+    {
+      "file": "src/client/App.tsx",
+      "pattern": "async function openWebsite",
+      "description": "### The first input is a URL, not speech\n\nSubmitting the launcher posts `{ url }` to `/api/sessions`. The browser is opened before recording starts; only after the response supplies a session ID does React enable the voice agent. The typed URL is therefore used to create the initial remote page, not passed to the language model.\n\n`pendingUrl`, `launching`, and `viewReady` keep the remote viewport informative while Browser Run produces its first snapshot."
+    },
+    {
+      "file": "src/app.ts",
+      "pattern": "app\\.post\\('/api/sessions'",
+      "description": "### The Worker creates one stateful browser capability\n\nThe Hono route bounds the request, checks its JSON shape, generates a UUID, and resolves `BrowserSession.getByName(id)`. A Durable Object name deterministically identifies one isolated session, so the same ID later correlates HTTP, voice, model, and browser work.\n\n`createAndNavigate` accepts the URL only after [public-destination validation](./src/browser/url-policy.ts). On success the API returns metadata and the opaque ID—not a Browser Run session ID, DOM, or Puppeteer connection."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "private async withPage",
+      "description": "### The Durable Object owns Browser Run\n\n`BrowserSession` reaches the Cloudflare Browser Run primitive through `@cloudflare/puppeteer` and the `BROWSER` binding. `withPage` reuses a warm Puppeteer connection, reconnects to a persisted Browser Run session ID, or launches a replacement browser with a ten-minute keep-alive. It keeps one configured page and serializes every operation.\n\nDurable Object storage keeps URL, history, scroll position, page inspection, screenshot, reading progress, idempotent action results, and expiry; an alarm eventually closes abandoned sessions. Main-frame request interception also revalidates redirects and script-driven navigations before Browser Run may follow them."
+    },
+    {
+      "file": "src/client/App.tsx",
+      "pattern": "async function startCall",
+      "description": "### Start begins the microphone path\n\nThe UI calls this action **Start**. `voice.startCall()` asks the `@cloudflare/voice/react` hook to start microphone/audio handling; only a successful start flips the UI into the active-call state. The nearby hook is already connected to `WebsiteVoiceAgent`, enabled only when a browser session exists, and named with that same session ID.\n\nThis keeps the two user inputs separate: the form chooses the initial public site, while subsequent microphone audio expresses constrained navigation intent."
+    },
+    {
+      "file": "src/voice/website-voice-agent.ts",
+      "pattern": "const VoiceAgent = withVoice",
+      "description": "### Cloudflare Voice supplies the continuous call loop\n\n`withVoice(Agent, ...)` turns an Agents SDK Durable Object into a voice-call endpoint. [`routeAgentRequest`](./src/app.ts) routes `/agents/*` traffic to the named instance. `WorkersAIFluxSTT` streams microphone audio through Workers AI into text, with keyterms and end-of-turn tuning; `WorkersAITTS` (Aura) turns the eventual response stream back into playable audio.\n\n`beforeCallStart` refuses the call unless the same-named `BrowserSession` is live. Cloudflare Voice handles transport, transcripts, mute, audio levels, and barge-in while this class supplies application behavior."
+    },
+    {
+      "file": "src/voice/website-voice-agent.ts",
+      "pattern": "async onTurn",
+      "description": "### The completed transcript becomes bounded model input\n\nAfter Flux detects the end of a spoken turn, Voice calls `onTurn(transcript, context)`. Exact back, scroll, and read commands use deterministic browser-session paths immediately. Other requests obtain a trusted `PageInspection`, then dispatch JSON containing `userVoiceRequest` and `currentPage` to the Flue `BrowserAssistant` with the same session ID.\n\nThe model sees the recognized words plus title, URL, page version, and a bounded inventory of visible link IDs, names, and context. It does not receive the screenshot, arbitrary page HTML, Browser Run binding, or Puppeteer. `context.signal` cancels obsolete work when the caller barges in."
+    },
+    {
+      "file": "src/agents/browser-assistant.ts",
+      "pattern": "export function BrowserAssistant",
+      "description": "### Workers AI reasons behind a narrow tool boundary\n\nThe Flue agent defaults to public Workers AI Kimi K2.6, with an optional environment override, and mounts five tools: refresh links, click one link, navigate back, scroll one viewport, or read a bounded content chunk. In particular, `click_link` accepts only an opaque `linkId` and `expectedPageVersion`; the model cannot supply selectors, scripts, form values, or a destination URL.\n\nThe prompt treats page labels as untrusted data and requires a successful tool result before claiming an action succeeded. `useDataWriter` publishes typed `browserView` progress while tools call the same `BrowserSession` Durable Object. This is also why the app intentionally cannot fill webpage inputs or click arbitrary buttons."
+    },
+    {
+      "file": "src/browser/browser-session.ts",
+      "pattern": "async clickLink",
+      "description": "### Browser Run performs the real navigation\n\nThe Durable Object serializes the action and remembers its tool-call ID so a durable retry cannot click twice. It rejects an old page version, resolves the opaque ID through the server-held inventory, validates the destination, and verifies that the live anchor still has the expected `href` before calling Puppeteer's `handle.click()`.\n\nIt waits for conventional navigation or a client-side URL change, blocks unsafe main-frame requests, records bounded back history, and calls `commitView`. Committing revalidates the final URL, captures a WebP viewport, refreshes the link inventory, and increments `viewVersion`, making the action's result one coherent snapshot."
+    },
+    {
+      "file": "src/client/App.tsx",
+      "pattern": "const message = voice\\.lastCustomMessage",
+      "description": "### Speech and the new viewport return on parallel lanes\n\nWhile [`WebsiteVoiceAgent`](./src/voice/website-voice-agent.ts) reads the durable Flue response, model text is streamed back to Cloudflare Voice for Aura TTS. Alongside that audio path, JSON custom messages carry assistant steps and typed `browserView` updates over the agent connection.\n\nThis effect merges those updates into React. An `acting` status shows browser progress; the committed title and URL replace the old metadata; and a larger `viewVersion` changes both the image key and `/api/sessions/:id/screenshot` query, forcing the UI to fetch the new WebP from Durable Object storage. The result is synchronized spoken confirmation, transcript text, and a fresh remote-browser view."
+    }
+  ]
+}
